@@ -15,20 +15,25 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
+    DownloadOutlined,
     EditOutlined,
     FileOutlined,
     InfoCircleOutlined,
+    LoadingOutlined,
     PlayCircleOutlined,
     SettingOutlined,
     SoundOutlined,
+    StopOutlined,
     WifiOutlined,
 } from "@ant-design/icons";
 
 import { TonieCardProps } from "../../../types/tonieTypes";
+import { NotificationTypeEnum } from "../../../types/teddyCloudNotificationTypes";
 import { backendUrl } from "../../../utils/basePath";
 import { TeddyCloudApi } from "../../../api";
 import { defaultAPIConfig } from "../../../config/defaultApiConfig";
 import { useAudioContext } from "../../../provider/AudioProvider";
+import { useTeddyCloud } from "../../../provider/TeddyCloudProvider";
 import TonieInformationModal from "../common/modals/TonieInformationModal";
 import { TonieEditModalHost } from "./TonieEditModalHost";
 import { toImageSrc } from "../common/utils/imagePathUtils";
@@ -111,10 +116,73 @@ export const ToniesTableView: React.FC<ToniesTableViewProps> = ({
     const { t } = useTranslation();
     const { token } = useToken();
     const { playAudio } = useAudioContext();
+    const {
+        toniesCloudAvailable,
+        addNotification,
+        addLoadingNotification,
+        closeLoadingNotification,
+    } = useTeddyCloud();
     const [visibleColumns, setVisibleColumns] = useState<ColumnKey[]>(DEFAULT_VISIBLE_COLUMNS);
     const [infoModalTonie, setInfoModalTonie] = useState<TonieCardProps | null>(null);
     const [editModalTonie, setEditModalTonie] = useState<TonieCardProps | null>(null);
     const [togglingRandomRuid, setTogglingRandomRuid] = useState<string | null>(null);
+    const [downloadingRuids, setDownloadingRuids] = useState<Record<string, boolean>>({});
+
+    const handleBackgroundDownload = async (record: TonieCardProps) => {
+        const path = record.downloadTriggerUrl;
+        if (!path || downloadingRuids[record.ruid]) return;
+
+        const modelTitle =
+            record.tonieInfo?.series && record.tonieInfo?.episode
+                ? `${record.tonieInfo.series} - ${record.tonieInfo.episode}`
+                : record.tonieInfo?.series || record.tonieInfo?.model || "";
+        const key = "loading" + record.ruid;
+        setDownloadingRuids((prev) => ({ ...prev, [record.ruid]: true }));
+
+        try {
+            addLoadingNotification(
+                key,
+                t("tonies.messages.downloading"),
+                t("tonies.messages.downloadingDetails", {
+                    model: modelTitle,
+                    ruid: record.ruid,
+                }).replace(' "" ', " "),
+            );
+
+            const response = await api.apiGetTeddyCloudApiRaw(path);
+            await response.blob();
+            closeLoadingNotification(key);
+
+            addNotification(
+                NotificationTypeEnum.Success,
+                t("tonies.messages.downloadedFile"),
+                t("tonies.messages.downloadedFileDetails", {
+                    model: modelTitle,
+                    ruid: record.ruid,
+                }).replace(' "" ', " "),
+                t("tonies.title"),
+            );
+            const updated = await api.apiGetTagInfo(record.ruid, overlay);
+            onUpdate(updated);
+        } catch (error) {
+            closeLoadingNotification(key);
+            addNotification(
+                NotificationTypeEnum.Error,
+                t("tonies.messages.errorDuringDownload"),
+                `${t("tonies.messages.errorDuringDownloadDetails", {
+                    model: modelTitle,
+                    ruid: record.ruid,
+                }).replace(' "" ', "")}${error ?? ""}`,
+                t("tonies.title"),
+            );
+        } finally {
+            setDownloadingRuids((prev) => {
+                const next = { ...prev };
+                delete next[record.ruid];
+                return next;
+            });
+        }
+    };
 
     const handleToggleRandomChapter = async (record: TonieCardProps, checked: boolean) => {
         setTogglingRandomRuid(record.ruid);
@@ -538,7 +606,7 @@ export const ToniesTableView: React.FC<ToniesTableViewProps> = ({
                             />
                         </Tooltip>
                     )}
-                    {record.exists && record.valid && record.audioUrl && (
+                    {record.exists && record.valid && record.audioUrl ? (
                         <Tooltip
                             title={t("tonies.listView.play", { defaultValue: "Abspielen" })}
                         >
@@ -557,6 +625,57 @@ export const ToniesTableView: React.FC<ToniesTableViewProps> = ({
                                 }
                             />
                         </Tooltip>
+                    ) : (
+                        record.downloadTriggerUrl &&
+                        record.downloadTriggerUrl.length > 0 &&
+                        !readOnly &&
+                        (!toniesCloudAvailable ? (
+                            <Tooltip title={t("tonies.connectionToBoxineNotAvailable")}>
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    disabled
+                                    icon={
+                                        <span
+                                            style={{
+                                                position: "relative",
+                                                display: "inline-block",
+                                            }}
+                                        >
+                                            <StopOutlined
+                                                style={{
+                                                    position: "absolute",
+                                                    top: 2,
+                                                    left: 0,
+                                                    color: token.colorError,
+                                                }}
+                                            />
+                                            <DownloadOutlined />
+                                        </span>
+                                    }
+                                />
+                            </Tooltip>
+                        ) : downloadingRuids[record.ruid] ? (
+                            <Button
+                                type="text"
+                                size="small"
+                                disabled
+                                icon={<LoadingOutlined spin />}
+                            />
+                        ) : (
+                            <Tooltip
+                                title={t("tonies.listView.download", {
+                                    defaultValue: "Herunterladen",
+                                })}
+                            >
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    icon={<DownloadOutlined />}
+                                    onClick={() => handleBackgroundDownload(record)}
+                                />
+                            </Tooltip>
+                        ))
                     )}
                     <Tooltip title={t("tonies.listView.details", { defaultValue: "Details" })}>
                         <Button

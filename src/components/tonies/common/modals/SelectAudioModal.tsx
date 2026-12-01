@@ -137,10 +137,12 @@ export const SelectAudioModal: React.FC<SelectAudioModalProps> = ({
         </div>
     );
 
+    // SelectAudioModal always browses special="library", so only lib:// paths map to a library directory.
+    // Free-text input (e.g. a typo/search term) or stream URLs (http://...) must open at library root.
     const workingInitialPath =
         initialPath && initialPath.startsWith("lib://")
-            ? initialPath.replace(/^lib:\/\//, "").replace(/[^/]+$/, "")
-            : initialPath;
+            ? initialPath.replace(/^lib:\/\//, "").replace(/[^/]+$/, "").replace(/\/+$/, "")
+            : "";
 
     return (
         <Modal
