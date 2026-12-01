@@ -21,7 +21,7 @@ const { Footer } = Layout;
 const StyledFooterComponent = styled(Footer)<{ $sticky: boolean }>`
     position: ${({ $sticky }) => ($sticky ? "fixed" : "static")};
     bottom: 0;
-    z-index: 10;
+    z-index: 900;
     width: 100%;
     display: flex;
     flex-direction: column;

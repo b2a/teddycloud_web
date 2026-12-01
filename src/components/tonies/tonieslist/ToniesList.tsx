@@ -25,7 +25,12 @@ import {
 import { ToniesFilterPanel } from "./filterpanel/ToniesFilterPanel";
 import ToniesPagination from "./pagination/ToniesPagination";
 import { showHideTonieConfirm } from "./modals/ToniesHideConfirmModal";
-import { AppstoreOutlined, EllipsisOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import {
+    AppstoreOutlined,
+    DownloadOutlined,
+    EllipsisOutlined,
+    UnorderedListOutlined,
+} from "@ant-design/icons";
 import { userStorage } from "../../../utils/storage/userStorage";
 
 const api = new TeddyCloudApi(defaultAPIConfig());
@@ -52,7 +57,12 @@ export const ToniesList: React.FC<{
 }) => {
     const { t } = useTranslation();
     const location = useLocation();
-    const { addNotification } = useTeddyCloud();
+    const {
+        addNotification,
+        addLoadingNotification,
+        closeLoadingNotification,
+        toniesCloudAvailable,
+    } = useTeddyCloud();
     const screens = Grid.useBreakpoint();
 
     // ------------------------
@@ -92,6 +102,7 @@ export const ToniesList: React.FC<{
     const [showSourceInfo, setShowSourceInfo] = useState<boolean>(false);
     const [selectedTonies, setSelectedTonies] = useState<string[]>([]);
     const [selectionMode, setSelectionMode] = useState<boolean>(false);
+    const [isBulkDownloading, setIsBulkDownloading] = useState<boolean>(false);
     const [collapsed, setCollapsed] = useState(true);
 
     const [filterName, setFilterName] = useState("");
@@ -474,6 +485,76 @@ export const ToniesList: React.FC<{
 
     const totalCount = getBaseList().length;
 
+    const missingCloudTonies = getBaseList().filter(
+        (tonie) =>
+            !tonie.valid &&
+            !(tonie.source || "").startsWith("http") &&
+            !!tonie.downloadTriggerUrl &&
+            tonie.downloadTriggerUrl.length > 0,
+    );
+
+    const handleDownloadAllMissing = async () => {
+        if (isBulkDownloading || !toniesCloudAvailable || missingCloudTonies.length === 0) return;
+
+        const targets = [...missingCloudTonies];
+        const key = "bulk-download-missing";
+        setIsBulkDownloading(true);
+        let successCount = 0;
+        let failCount = 0;
+
+        try {
+            for (let i = 0; i < targets.length; i++) {
+                const tonie = targets[i];
+                const title =
+                    tonie.tonieInfo?.series && tonie.tonieInfo?.episode
+                        ? `${tonie.tonieInfo.series} - ${tonie.tonieInfo.episode}`
+                        : tonie.tonieInfo?.series || tonie.tonieInfo?.model || tonie.ruid;
+
+                addLoadingNotification(
+                    key,
+                    t("tonies.messages.downloading"),
+                    `(${i + 1}/${targets.length}) ${title}`,
+                );
+
+                try {
+                    const response = await api.apiGetTeddyCloudApiRaw(tonie.downloadTriggerUrl);
+                    await response.blob();
+                    const updated = await api.apiGetTagInfo(tonie.ruid, overlay);
+                    handleUpdate(updated);
+                    successCount++;
+                } catch {
+                    failCount++;
+                }
+            }
+        } finally {
+            closeLoadingNotification(key);
+            setIsBulkDownloading(false);
+        }
+
+        if (failCount === 0) {
+            addNotification(
+                NotificationTypeEnum.Success,
+                t("tonies.messages.downloadedFile"),
+                t("tonies.bulkDownload.success", {
+                    count: successCount,
+                    defaultValue: `${successCount} Tonie(s) erfolgreich aus der Cloud heruntergeladen.`,
+                }),
+                t("tonies.title"),
+            );
+        } else {
+            addNotification(
+                NotificationTypeEnum.Warning,
+                t("tonies.messages.errorDuringDownload"),
+                t("tonies.bulkDownload.partial", {
+                    successCount,
+                    failCount,
+                    defaultValue: `${successCount} heruntergeladen, ${failCount} fehlgeschlagen.`,
+                }),
+                t("tonies.title"),
+            );
+        }
+    };
+
     const listPagination = (
         <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap" }}>
             {!paginationEnabled ? (
@@ -589,7 +670,34 @@ export const ToniesList: React.FC<{
                             </div>
                         )}
                     </div>
-                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, alignItems: "center" }}>
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        {missingCloudTonies.length > 0 && (
+                            <Tooltip
+                                open={!canHover ? false : undefined}
+                                title={
+                                    !toniesCloudAvailable
+                                        ? t("tonies.connectionToBoxineNotAvailable")
+                                        : t("tonies.bulkDownload.tooltip", {
+                                              count: missingCloudTonies.length,
+                                              defaultValue: `Alle ${missingCloudTonies.length} fehlenden Tonies aus der Cloud herunterladen`,
+                                          })
+                                }
+                            >
+                                <Button
+                                    size="small"
+                                    type="default"
+                                    icon={<DownloadOutlined />}
+                                    loading={isBulkDownloading}
+                                    disabled={!toniesCloudAvailable}
+                                    onClick={handleDownloadAllMissing}
+                                >
+                                    {t("tonies.bulkDownload.button", {
+                                        count: missingCloudTonies.length,
+                                        defaultValue: `Alle fehlenden laden (${missingCloudTonies.length})`,
+                                    })}
+                                </Button>
+                            </Tooltip>
+                        )}
                         <Segmented
                             size="small"
                             value={viewMode}
