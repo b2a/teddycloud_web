@@ -13,6 +13,7 @@ import {
     FormatPainterOutlined,
     PlayCircleOutlined,
     ExportOutlined,
+    HistoryOutlined,
 } from "@ant-design/icons";
 import i18n from "../../i18n";
 
@@ -79,6 +80,22 @@ export const ToniesSubNav = () => {
             ),
             icon: React.createElement(UserOutlined),
             title: t("tonies.tonies.navigationTitle"),
+        },
+        {
+            key: "history",
+            label: (
+                <Link
+                    to="/tonies/history"
+                    onClick={() => {
+                        setNavOpen(false);
+                        setSubNavOpen(false);
+                    }}
+                >
+                    {t("tonies.history.navigationTitle", { defaultValue: "Historie" })}
+                </Link>
+            ),
+            icon: React.createElement(HistoryOutlined),
+            title: t("tonies.history.navigationTitle", { defaultValue: "Historie" }),
         },
         {
             key: "library",

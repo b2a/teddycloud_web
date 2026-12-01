@@ -1,4 +1,4 @@
-import { Button, Dropdown, Empty, Flex, Grid, Space, Tooltip } from "antd";
+import { Button, Dropdown, Empty, Flex, Grid, Segmented, Space, Tooltip } from "antd";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
@@ -9,6 +9,7 @@ import { TeddyCloudApi } from "../../../api";
 import { defaultAPIConfig } from "../../../config/defaultApiConfig";
 
 import { TonieCard } from "../toniecard/TonieCard";
+import { ToniesTableView } from "./ToniesTableView";
 import { useToniesFilter } from "./hooks/useToniesFilter";
 import { useTeddyCloud } from "../../../provider/TeddyCloudProvider";
 import { NotificationTypeEnum } from "../../../types/teddyCloudNotificationTypes";
@@ -24,7 +25,7 @@ import {
 import { ToniesFilterPanel } from "./filterpanel/ToniesFilterPanel";
 import ToniesPagination from "./pagination/ToniesPagination";
 import { showHideTonieConfirm } from "./modals/ToniesHideConfirmModal";
-import { EllipsisOutlined } from "@ant-design/icons";
+import { AppstoreOutlined, EllipsisOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import { userStorage } from "../../../utils/storage/userStorage";
 
 const api = new TeddyCloudApi(defaultAPIConfig());
@@ -63,10 +64,26 @@ export const ToniesList: React.FC<{
     const [pageSize, setPageSize] = useState<number>(() => {
         const storedState = userStorage.getItem(STORAGE_KEY);
         if (storedState) {
-            const { pageSize } = JSON.parse(storedState);
-            return pageSize;
+            try {
+                const { pageSize } = JSON.parse(storedState);
+                if (typeof pageSize === "number" && pageSize > 0) return pageSize;
+            } catch {
+                // ignore
+            }
         }
         return 24;
+    });
+    const [viewMode, setViewMode] = useState<"cards" | "table">(() => {
+        const storedState = userStorage.getItem(STORAGE_KEY);
+        if (storedState) {
+            try {
+                const { viewMode } = JSON.parse(storedState);
+                if (viewMode === "table" || viewMode === "cards") return viewMode;
+            } catch {
+                // ignore
+            }
+        }
+        return "cards";
     });
     const [currentPage, setCurrentPage] = useState<number>(1);
     const [paginationEnabled, setPaginationEnabled] = useState(true);
@@ -261,9 +278,10 @@ export const ToniesList: React.FC<{
             pageSize,
             paginationEnabled,
             showAll,
+            viewMode,
         });
         userStorage.setItem(STORAGE_KEY, stateToStore);
-    }, [pageSize, paginationEnabled, showAll]);
+    }, [pageSize, paginationEnabled, showAll, viewMode]);
 
     useEffect(() => {
         handlePageSizeChange(1, pageSize);
@@ -571,7 +589,24 @@ export const ToniesList: React.FC<{
                             </div>
                         )}
                     </div>
-                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, alignItems: "center" }}>
+                        <Segmented
+                            size="small"
+                            value={viewMode}
+                            onChange={(val) => setViewMode(val as "cards" | "table")}
+                            options={[
+                                {
+                                    value: "cards",
+                                    icon: <AppstoreOutlined />,
+                                    label: t("tonies.listView.cards", { defaultValue: "Karten" }),
+                                },
+                                {
+                                    value: "table",
+                                    icon: <UnorderedListOutlined />,
+                                    label: t("tonies.listView.table", { defaultValue: "Detail-Liste" }),
+                                },
+                            ]}
+                        />
                         <Tooltip
                             open={!canHover ? false : undefined}
                             title={
@@ -707,6 +742,20 @@ export const ToniesList: React.FC<{
 
                 {currentPageData.length === 0 ? (
                     <div style={{ textAlign: "center", width: "100%" }}>{noDataTonies}</div>
+                ) : viewMode === "table" ? (
+                    <ToniesTableView
+                        tonies={currentPageData}
+                        lastRUIDs={lastTonieboxRUIDs}
+                        overlay={overlay}
+                        readOnly={readOnly}
+                        showSourceInfo={showSourceInfo}
+                        onHide={handleHideTonieCard}
+                        onUpdate={handleUpdate}
+                        selectionMode={selectionMode}
+                        selectedTonies={selectedTonies}
+                        onToggleSelect={toggleSelectTonie}
+                        onSetSelectedTonies={setSelectedTonies}
+                    />
                 ) : (
                     <Flex wrap gap={16}>
                         {currentPageData.map((tonie) => (

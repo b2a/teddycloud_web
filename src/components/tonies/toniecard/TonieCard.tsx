@@ -90,7 +90,23 @@ export const TonieCard: React.FC<{
     const [isInformationModalOpen, setInformationModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isSelectFileModalOpen, setSelectFileModalOpen] = useState(false);
+    const [fileSelectTarget, setFileSelectTarget] = useState<"source" | "rotation">("source");
     const [selectedModelDisplayText, setSelectedModelDisplayText] = useState<string>("");
+
+    const initialRotationMode = (
+        tonieCard.rotationMode === "sequential" || tonieCard.rotationMode === "random"
+            ? tonieCard.rotationMode
+            : "off"
+    ) as "off" | "sequential" | "random";
+    const initialRotationSources = Array.isArray(tonieCard.rotationSources)
+        ? tonieCard.rotationSources
+        : [];
+    const initialRandomChapter = Boolean(tonieCard.randomChapter);
+    const [rotationMode, setRotationMode] = useState<"off" | "sequential" | "random">(
+        initialRotationMode,
+    );
+    const [rotationSources, setRotationSources] = useState<string[]>(initialRotationSources);
+    const [randomChapter, setRandomChapter] = useState<boolean>(initialRandomChapter);
 
     // ------------------------
     // Form / Input State
@@ -184,9 +200,16 @@ export const TonieCard: React.FC<{
             : "/img_unknown.png";
     const pictureLooksUnknown = picture.endsWith("img_unknown.png");
 
+    const hasRotationChanges =
+        rotationMode !== initialRotationMode ||
+        JSON.stringify(rotationSources) !== JSON.stringify(initialRotationSources);
+    const hasRandomChapterChange = randomChapter !== initialRandomChapter;
+
     const hasPendingChanges =
         selectedSource !== (tonieCard.source || "") ||
-        selectedModel !== (tonieCard.tonieInfo.model || "");
+        selectedModel !== (tonieCard.tonieInfo.model || "") ||
+        hasRotationChanges ||
+        hasRandomChapterChange;
 
     // ------------------------
     // API helper
@@ -267,7 +290,7 @@ export const TonieCard: React.FC<{
         );
     };
 
-    const { handleSaveChanges } = useTonieCardSaveFlow({
+    const { handleSaveChanges: handleBaseSaveChanges } = useTonieCardSaveFlow({
         tonieCard,
         overlay,
         modelTitle,
@@ -285,6 +308,54 @@ export const TonieCard: React.FC<{
         handleLiveClick,
     });
 
+    const handleSaveChanges = async () => {
+        if (hasRotationChanges) {
+            try {
+                await api.apiSetTonieRotation(tonieCard.ruid, rotationMode, rotationSources, overlay);
+            } catch (error) {
+                addNotification(
+                    NotificationTypeEnum.Error,
+                    t("tonies.rotation.saveError", {
+                        defaultValue: "Rotation konnte nicht gespeichert werden",
+                    }),
+                    String(error),
+                    t("tonies.title"),
+                );
+                return;
+            }
+        }
+        if (hasRandomChapterChange) {
+            try {
+                await api.apiPostTeddyCloudContentJson(
+                    tonieCard.ruid,
+                    `random_chapter=${randomChapter ? "true" : "false"}`,
+                    overlay,
+                );
+            } catch (error) {
+                addNotification(
+                    NotificationTypeEnum.Error,
+                    t("tonies.randomChapter.saveError", {
+                        defaultValue: "Zufälliges Kapitel konnte nicht gespeichert werden",
+                    }),
+                    String(error),
+                    t("tonies.title"),
+                );
+                return;
+            }
+        }
+        const hasBaseChanges =
+            selectedSource !== (tonieCard.source || "") ||
+            selectedModel !== (tonieCard.tonieInfo.model || "");
+        if (hasBaseChanges) {
+            await handleBaseSaveChanges();
+        } else if (hasRotationChanges || hasRandomChapterChange) {
+            await fetchUpdatedTonieCard();
+            setIsEditModalOpen(false);
+        } else {
+            setIsEditModalOpen(false);
+        }
+    };
+
     // ------------------------
     // Handlers – File selection
     // ------------------------
@@ -295,13 +366,18 @@ export const TonieCard: React.FC<{
     };
 
     const handleFileSelected = (result: SelectAudioFileResult) => {
-        setPickedSource(result);
-        setSelectedSource(result.path);
-        setTempSelectedSource(result.path);
+        if (fileSelectTarget === "rotation") {
+            setRotationSources((prev) => [...prev, result.path]);
+        } else {
+            setPickedSource(result);
+            setSelectedSource(result.path);
+            setTempSelectedSource(result.path);
+        }
         setSelectFileModalOpen(false);
     };
 
     const showFileSelectModal = () => {
+        setFileSelectTarget("source");
         setKeySelectFileFileBrowser((prev) => prev + 1);
         setSelectFileModalOpen(true);
     };
@@ -339,6 +415,9 @@ export const TonieCard: React.FC<{
         }
         setKeyRadioStreamSearch((prev) => prev + 1);
         setKeyTonieArticleSearch((prev) => prev + 1);
+        setRotationMode(initialRotationMode);
+        setRotationSources(initialRotationSources);
+        setRandomChapter(initialRandomChapter);
         setIsEditModalOpen(true);
     };
 
@@ -723,6 +802,24 @@ export const TonieCard: React.FC<{
                     onSearchModelChange={searchModelResultChanged}
                     hasPendingChanges={hasPendingChanges}
                     onOpenFileSelectModal={showFileSelectModal}
+                    rotationMode={rotationMode}
+                    onRotationModeChange={setRotationMode}
+                    rotationSources={rotationSources}
+                    onRotationSourcesChange={setRotationSources}
+                    rotationIndex={tonieCard.rotationIndex ?? 0}
+                    onOpenRotationFileSelectModal={() => {
+                        setFileSelectTarget("rotation");
+                        setKeySelectFileFileBrowser((prev) => prev + 1);
+                        setSelectFileModalOpen(true);
+                    }}
+                    randomChapter={randomChapter}
+                    onRandomChapterChange={setRandomChapter}
+                    trackCount={
+                        tonieCard.trackSeconds?.length ||
+                        tonieCard.sourceInfo?.tracks?.length ||
+                        tonieCard.tonieInfo?.tracks?.length ||
+                        0
+                    }
                     modelAudioPath={modelAudioPath}
                     onSetAudioFromModel={handleSetAudioFromModel}
                     isLocatingModelAudio={isLocatingModelAudio}

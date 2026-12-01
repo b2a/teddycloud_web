@@ -19,6 +19,10 @@ export type TonieCardProps = {
     nocloud: boolean;
     hasCloudAuth: boolean;
     source: string;
+    rotationMode?: "off" | "sequential" | "random" | string;
+    rotationSources?: string[];
+    rotationIndex?: number;
+    randomChapter?: boolean;
     audioUrl: string;
     downloadTriggerUrl: string;
     tonieInfo: TonieInfo;

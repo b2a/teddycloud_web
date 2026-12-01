@@ -18,6 +18,7 @@ import {
 
 import { TagTonieCard, TagTonieCardsList, TonieCardProps } from "../../types/tonieTypes";
 import { TonieboxCardsList, TonieboxCardProps } from "../../types/tonieboxTypes";
+import { TonieHistoryResponse } from "../../types/historyTypes";
 
 export interface ApiSetCloudCacheContentPostRequest {
     body: boolean;
@@ -53,6 +54,82 @@ export class TeddyCloudApi extends runtime.BaseAPI {
     ): Promise<TonieboxCardProps[]> {
         const response = await this.apiGetTonieboxesIndexRaw(initOverrides);
         return (await response.value()).boxes;
+    }
+
+    /**
+     * get tonie placement history
+     */
+    async apiGetHistory(
+        boxId?: string,
+        limit?: number,
+        initOverrides?: RequestInit | runtime.InitOverrideFunction,
+    ): Promise<TonieHistoryResponse> {
+        const params = new URLSearchParams();
+        if (boxId) params.set("boxId", boxId);
+        if (limit && limit > 0) params.set("limit", String(limit));
+        const qs = params.toString();
+        const response = await this.apiGetTeddyCloudApiRaw(
+            `/api/getHistory${qs ? `?${qs}` : ""}`,
+            undefined,
+            initOverrides,
+        );
+        return await response.json();
+    }
+
+    /**
+     * clear tonie placement history
+     */
+    async apiClearHistory(
+        initOverrides?: RequestInit | runtime.InitOverrideFunction,
+    ): Promise<string> {
+        const response = await this.apiPostTeddyCloudRaw(
+            `/api/clearHistory`,
+            undefined,
+            undefined,
+            initOverrides,
+        );
+        return await response.text();
+    }
+
+    /**
+     * delete a single history entry
+     */
+    async apiDeleteHistoryEntry(
+        id: number,
+        initOverrides?: RequestInit | runtime.InitOverrideFunction,
+    ): Promise<string> {
+        const response = await this.apiPostTeddyCloudRaw(
+            `/api/deleteHistoryEntry?id=${encodeURIComponent(String(id))}`,
+            undefined,
+            undefined,
+            initOverrides,
+        );
+        return await response.text();
+    }
+
+    /**
+     * configure playback rotation (sequential / random) for a tonie
+     */
+    async apiSetTonieRotation(
+        ruid: string,
+        rotationMode: string,
+        rotationSources: string[],
+        overlay?: string,
+        initOverrides?: RequestInit | runtime.InitOverrideFunction,
+    ): Promise<string> {
+        const params = new URLSearchParams({ ruid });
+        if (overlay) params.set("overlay", overlay);
+        const response = await this.apiPostTeddyCloudRaw(
+            `/api/setRotation?${params.toString()}`,
+            JSON.stringify({ rotationMode, rotationSources }),
+            undefined,
+            initOverrides,
+            { "Content-Type": "application/json" },
+        );
+        if (!response.ok) {
+            throw new Error(`Error: ${response.status} ${response.statusText}`);
+        }
+        return await response.text();
     }
 
     /**

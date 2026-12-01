@@ -56,6 +56,7 @@ import { TeddyAudioPlayerPage } from "./pages/tonies/TeddyAudioPlayerPage";
 import { TeddyAudioPlaylistsPage } from "./pages/tonies/TeddyAudioPlaylistsPage";
 import { TeddyStudioPage } from "./pages/tonies/TeddyStudioPage";
 import { ToniesPage } from "./pages/tonies/ToniesPage";
+import { TonieHistoryPage } from "./pages/tonies/TonieHistoryPage";
 import { CustomTonieCreatorPage } from "./pages/tonies/CustomTonieCreatorPage";
 
 import "./styles/matrix/matrix.css";
@@ -248,6 +249,7 @@ function AuthenticatedApp({
                                 <Route path="/home/plugin/:pluginId" element={<PluginPage />} />
 
                                 <Route path="/tonies" element={<ToniesPage />} />
+                                <Route path="/tonies/history" element={<TonieHistoryPage />} />
                                 <Route
                                     path="/tonies/audioplayer"
                                     element={<TeddyAudioPlayerPage standalone={false} />}

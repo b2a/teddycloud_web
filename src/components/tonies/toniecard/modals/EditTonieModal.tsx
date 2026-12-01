@@ -1,12 +1,19 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Divider, Form, Input, Modal, theme, Tooltip, Typography } from "antd";
+import { Button, Divider, Form, Input, Modal, Segmented, Space, Switch, Tag, theme, Tooltip, Typography } from "antd";
 import {
+    ArrowDownOutlined,
+    ArrowUpOutlined,
     CloseOutlined,
+    DeleteOutlined,
     EditOutlined,
     FolderOpenOutlined,
     InfoCircleOutlined,
+    OrderedListOutlined,
+    PauseCircleOutlined,
+    PlayCircleOutlined,
     PlusOutlined,
+    RetweetOutlined,
     RollbackOutlined,
     SaveFilled,
     StepBackwardOutlined,
@@ -18,6 +25,51 @@ import { ToniesJsonSearch } from "../../common/searches/ToniesJsonSearch";
 import { RadioStreamSearch } from "../search/RadioStreamSearch";
 import { toModelKey } from "../../utils/modelKey";
 import { useAssignSiblingEpisode } from "../hooks/useAssignSiblingEpisode";
+import { backendUrl } from "../../../../utils/basePath";
+
+const PLAYABLE_EXT_RE = /\.(taf|mp3|ogg|opus|wav|flac|m4a|aac|webm)$/i;
+
+const resolvePreviewAudioUrl = (rawSource?: string | null): string | null => {
+    const src = (rawSource || "").trim();
+    if (!src) return null;
+    if (/^https?:\/\//i.test(src)) {
+        return src;
+    }
+    if (src.endsWith("/")) {
+        return null;
+    }
+    let special = "";
+    let rel = src;
+    if (src.startsWith("lib://")) {
+        special = "library";
+        rel = src.slice("lib://".length);
+    } else if (src.startsWith("lib:/")) {
+        special = "library";
+        rel = src.slice("lib:/".length);
+    } else if (src.startsWith("content://")) {
+        rel = src.slice("content://".length);
+    } else if (src.startsWith("content:/")) {
+        rel = src.slice("content:/".length);
+    }
+    rel = rel.replace(/^\/+/, "");
+    if (!rel || !PLAYABLE_EXT_RE.test(rel)) {
+        return null;
+    }
+    const encoded = rel
+        .split("/")
+        .filter(Boolean)
+        .map((seg) => encodeURIComponent(seg))
+        .join("/");
+    const params = new URLSearchParams();
+    if (/\.taf$/i.test(rel)) {
+        params.set("ogg", "true");
+    }
+    if (special) {
+        params.set("special", special);
+    }
+    const qs = params.toString();
+    return backendUrl(`/content/${encoded}${qs ? `?${qs}` : ""}`);
+};
 
 const { useToken } = theme;
 const { Text } = Typography;
@@ -84,6 +136,19 @@ interface EditTonieModalProps {
     // Model of the selected audio (resolved by the backend)
     audioModel?: string;
     onSetModelFromAudio?: () => void;
+
+    // Rotation / Shuffle playback
+    rotationMode?: "off" | "sequential" | "random";
+    onRotationModeChange?: (mode: "off" | "sequential" | "random") => void;
+    rotationSources?: string[];
+    onRotationSourcesChange?: (sources: string[]) => void;
+    rotationIndex?: number;
+    onOpenRotationFileSelectModal?: () => void;
+
+    // Random chapter start (live stream from random track)
+    randomChapter?: boolean;
+    onRandomChapterChange?: (enabled: boolean) => void;
+    trackCount?: number;
 }
 
 export const EditTonieModal: React.FC<EditTonieModalProps> = ({
@@ -120,9 +185,73 @@ export const EditTonieModal: React.FC<EditTonieModalProps> = ({
     audioInfoTooltip,
     audioModel,
     onSetModelFromAudio,
+    rotationMode = "off",
+    onRotationModeChange,
+    rotationSources = [],
+    onRotationSourcesChange,
+    rotationIndex = 0,
+    onOpenRotationFileSelectModal,
+    randomChapter = false,
+    onRandomChapterChange,
+    trackCount = 0,
 }) => {
     const { t } = useTranslation();
     const { token } = useToken();
+    const [manualRotationPath, setManualRotationPath] = useState("");
+    const [previewSource, setPreviewSource] = useState<string | null>(null);
+    const [isPreviewPlaying, setIsPreviewPlaying] = useState<boolean>(false);
+    const audioRef = useRef<HTMLAudioElement | null>(null);
+
+    const stopPreview = () => {
+        if (audioRef.current) {
+            audioRef.current.pause();
+            audioRef.current.currentTime = 0;
+        }
+        setPreviewSource(null);
+        setIsPreviewPlaying(false);
+    };
+
+    const togglePreview = (sourcePath: string) => {
+        const url = resolvePreviewAudioUrl(sourcePath);
+        if (!url) return;
+
+        const audio = audioRef.current;
+        if (!audio) return;
+
+        if (previewSource === sourcePath) {
+            if (audio.paused) {
+                void audio.play().catch(() => undefined);
+                setIsPreviewPlaying(true);
+            } else {
+                audio.pause();
+                setIsPreviewPlaying(false);
+            }
+            return;
+        }
+
+        audio.pause();
+        audio.src = url;
+        audio.currentTime = 0;
+        setPreviewSource(sourcePath);
+        void audio
+            .play()
+            .then(() => setIsPreviewPlaying(true))
+            .catch(() => setIsPreviewPlaying(false));
+    };
+
+    useEffect(() => {
+        if (!open) {
+            stopPreview();
+        }
+    }, [open]);
+
+    useEffect(() => {
+        return () => {
+            if (audioRef.current) {
+                audioRef.current.pause();
+            }
+        };
+    }, []);
 
     const {
         nextEpisodeAvailable,
@@ -280,6 +409,37 @@ export const EditTonieModal: React.FC<EditTonieModalProps> = ({
                             />,
                         ]}
                         suffix={[
+                            resolvePreviewAudioUrl(selectedSource) ? (
+                                <Tooltip
+                                    key="preview-source"
+                                    title={
+                                        previewSource === selectedSource && isPreviewPlaying
+                                            ? t("tonies.rotation.pause", { defaultValue: "Pause" })
+                                            : t("tonies.rotation.play", { defaultValue: "Anspielen" })
+                                    }
+                                >
+                                    {previewSource === selectedSource && isPreviewPlaying ? (
+                                        <PauseCircleOutlined
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => togglePreview(selectedSource)}
+                                            style={{ cursor: "pointer", color: token.colorPrimary }}
+                                        />
+                                    ) : (
+                                        <PlayCircleOutlined
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => togglePreview(selectedSource)}
+                                            style={{ cursor: "pointer" }}
+                                        />
+                                    )}
+                                </Tooltip>
+                            ) : null,
+                            resolvePreviewAudioUrl(selectedSource) ? (
+                                <Divider
+                                    key="divider-source-preview"
+                                    orientation="vertical"
+                                    style={{ marginLeft: 2 }}
+                                />
+                            ) : null,
                             audioInfoTooltip ? (
                                 <Tooltip
                                     key="audio-info"
@@ -472,6 +632,338 @@ export const EditTonieModal: React.FC<EditTonieModalProps> = ({
                         ) : null}
                     </Form.Item>
                 )}
+
+                {onRandomChapterChange && (
+                    <>
+                        <Divider orientation="horizontal" titlePlacement="left">
+                            {t("tonies.randomChapter.title", {
+                                defaultValue: "Zufälliges Kapitel starten",
+                            })}
+                        </Divider>
+                        <div
+                            style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 12,
+                                marginBottom: 8,
+                            }}
+                        >
+                            <div>
+                                <div style={{ fontWeight: 500 }}>
+                                    {t("tonies.randomChapter.label", {
+                                        defaultValue:
+                                            "Beim Aufsetzen bei einem zufälligen Titel starten (Live-Stream)",
+                                    })}
+                                </div>
+                                <Text type="secondary" style={{ fontSize: 12 }}>
+                                    {t("tonies.randomChapter.hint", {
+                                        count: trackCount,
+                                        defaultValue:
+                                            trackCount > 1
+                                                ? `Startet bei jedem Aufsetzen zufällig bei einem der ${trackCount} Titel dieses Tonies (aktiviert automatisch Live & NoCloud).`
+                                                : "Aktiviert Live & NoCloud und springt bei Multi-Track-Tonies bei jedem Aufsetzen zu einem zufälligen Kapitel.",
+                                    })}
+                                </Text>
+                            </div>
+                            <Switch
+                                checked={randomChapter}
+                                onChange={onRandomChapterChange}
+                            />
+                        </div>
+                    </>
+                )}
+
+                {onRotationModeChange && onRotationSourcesChange && (
+                    <>
+                        <Divider orientation="horizontal" titlePlacement="left">
+                            {t("tonies.rotation.title", {
+                                defaultValue: "Wiedergabe-Rotation (Nacheinander / Zufällig)",
+                            })}
+                        </Divider>
+                        <div style={{ marginBottom: 8 }}>
+                            <Segmented
+                                block
+                                value={rotationMode}
+                                onChange={(val) =>
+                                    onRotationModeChange(val as "off" | "sequential" | "random")
+                                }
+                                options={[
+                                    {
+                                        value: "off",
+                                        label: t("tonies.rotation.modeOff", {
+                                            defaultValue: "Aus",
+                                        }),
+                                    },
+                                    {
+                                        value: "sequential",
+                                        icon: <OrderedListOutlined />,
+                                        label: t("tonies.rotation.modeSequential", {
+                                            defaultValue: "Nacheinander",
+                                        }),
+                                    },
+                                    {
+                                        value: "random",
+                                        icon: <RetweetOutlined />,
+                                        label: t("tonies.rotation.modeRandom", {
+                                            defaultValue: "Zufällig",
+                                        }),
+                                    },
+                                ]}
+                            />
+                            {rotationMode !== "off" && (
+                                <div style={{ marginTop: 10 }}>
+                                    <Text
+                                        type="secondary"
+                                        style={{ fontSize: 12, display: "block", marginBottom: 8 }}
+                                    >
+                                        {t("tonies.rotation.hint", {
+                                            defaultValue:
+                                                "Live & NoCloud werden automatisch aktiviert. Bei jedem neuen Abruf wird die nächste bzw. eine zufällige Datei gespielt. Du kannst einzelne Dateien oder ganze Ordner (z. B. lib://MeinOrdner) hinzufügen.",
+                                        })}
+                                    </Text>
+                                    <Space.Compact style={{ width: "100%", marginBottom: 8 }}>
+                                        {onOpenRotationFileSelectModal && (
+                                            <Button
+                                                icon={<FolderOpenOutlined />}
+                                                onClick={onOpenRotationFileSelectModal}
+                                            >
+                                                {t("tonies.rotation.addFromLibrary", {
+                                                    defaultValue: "Datei wählen",
+                                                })}
+                                            </Button>
+                                        )}
+                                        <Input
+                                            placeholder={t("tonies.rotation.manualPlaceholder", {
+                                                defaultValue: "lib://Ordner/ oder Datei-Pfad...",
+                                            })}
+                                            value={manualRotationPath}
+                                            onChange={(e) => setManualRotationPath(e.target.value)}
+                                            onPressEnter={() => {
+                                                const v = manualRotationPath.trim();
+                                                if (!v) return;
+                                                onRotationSourcesChange([...rotationSources, v]);
+                                                setManualRotationPath("");
+                                            }}
+                                        />
+                                        <Button
+                                            icon={<PlusOutlined />}
+                                            onClick={() => {
+                                                const v = manualRotationPath.trim();
+                                                if (!v) return;
+                                                onRotationSourcesChange([...rotationSources, v]);
+                                                setManualRotationPath("");
+                                            }}
+                                        >
+                                            {t("tonies.rotation.add", { defaultValue: "Hinzufügen" })}
+                                        </Button>
+                                    </Space.Compact>
+
+                                    {rotationSources.length === 0 ? (
+                                        <Text type="warning" style={{ fontSize: 12 }}>
+                                            {t("tonies.rotation.emptyList", {
+                                                defaultValue:
+                                                    "Noch keine Dateien oder Ordner in der Rotationsliste.",
+                                            })}
+                                        </Text>
+                                    ) : (
+                                        <div
+                                            style={{
+                                                border: `1px solid ${token.colorBorderSecondary}`,
+                                                borderRadius: 6,
+                                                maxHeight: 220,
+                                                overflowY: "auto",
+                                                padding: 4,
+                                            }}
+                                        >
+                                            {rotationSources.map((src, idx) => {
+                                                const isNext =
+                                                    rotationMode === "sequential" &&
+                                                    idx === rotationIndex % rotationSources.length;
+                                                const canPreview = Boolean(
+                                                    resolvePreviewAudioUrl(src),
+                                                );
+                                                const isPlayingThis =
+                                                    previewSource === src && isPreviewPlaying;
+                                                return (
+                                                    <div
+                                                        key={`${src}-${idx}`}
+                                                        style={{
+                                                            display: "flex",
+                                                            alignItems: "center",
+                                                            justifyContent: "space-between",
+                                                            gap: 8,
+                                                            padding: "4px 6px",
+                                                            borderBottom:
+                                                                idx < rotationSources.length - 1
+                                                                    ? `1px solid ${token.colorSplit}`
+                                                                    : undefined,
+                                                        }}
+                                                    >
+                                                        <div
+                                                            style={{
+                                                                display: "flex",
+                                                                alignItems: "center",
+                                                                gap: 6,
+                                                                minWidth: 0,
+                                                                flex: 1,
+                                                            }}
+                                                        >
+                                                            <Tag style={{ margin: 0 }}>
+                                                                #{idx + 1}
+                                                            </Tag>
+                                                            {isNext && (
+                                                                <Tag
+                                                                    color="green"
+                                                                    style={{ margin: 0 }}
+                                                                >
+                                                                    {t("tonies.rotation.next", {
+                                                                        defaultValue: "Nächste",
+                                                                    })}
+                                                                </Tag>
+                                                            )}
+                                                            <Text
+                                                                code
+                                                                ellipsis={{ tooltip: src }}
+                                                                style={{ fontSize: 12 }}
+                                                            >
+                                                                {src}
+                                                            </Text>
+                                                        </div>
+                                                        <Space size={2}>
+                                                            {canPreview && (
+                                                                <Tooltip
+                                                                    title={
+                                                                        isPlayingThis
+                                                                            ? t("tonies.rotation.pause", {
+                                                                                  defaultValue:
+                                                                                      "Pause",
+                                                                              })
+                                                                            : t("tonies.rotation.play", {
+                                                                                  defaultValue:
+                                                                                      "Anspielen",
+                                                                              })
+                                                                    }
+                                                                >
+                                                                    <Button
+                                                                        type={
+                                                                            isPlayingThis
+                                                                                ? "primary"
+                                                                                : "text"
+                                                                        }
+                                                                        size="small"
+                                                                        icon={
+                                                                            isPlayingThis ? (
+                                                                                <PauseCircleOutlined />
+                                                                            ) : (
+                                                                                <PlayCircleOutlined />
+                                                                            )
+                                                                        }
+                                                                        onClick={() =>
+                                                                            togglePreview(src)
+                                                                        }
+                                                                    />
+                                                                </Tooltip>
+                                                            )}
+                                                            <Button
+                                                                type="text"
+                                                                size="small"
+                                                                disabled={idx === 0}
+                                                                icon={<ArrowUpOutlined />}
+                                                                onClick={() => {
+                                                                    const copy = [...rotationSources];
+                                                                    [copy[idx - 1], copy[idx]] = [
+                                                                        copy[idx],
+                                                                        copy[idx - 1],
+                                                                    ];
+                                                                    onRotationSourcesChange(copy);
+                                                                }}
+                                                            />
+                                                            <Button
+                                                                type="text"
+                                                                size="small"
+                                                                disabled={
+                                                                    idx ===
+                                                                    rotationSources.length - 1
+                                                                }
+                                                                icon={<ArrowDownOutlined />}
+                                                                onClick={() => {
+                                                                    const copy = [...rotationSources];
+                                                                    [copy[idx + 1], copy[idx]] = [
+                                                                        copy[idx],
+                                                                        copy[idx + 1],
+                                                                    ];
+                                                                    onRotationSourcesChange(copy);
+                                                                }}
+                                                            />
+                                                            <Button
+                                                                type="text"
+                                                                danger
+                                                                size="small"
+                                                                icon={<DeleteOutlined />}
+                                                                onClick={() => {
+                                                                    if (previewSource === src) {
+                                                                        stopPreview();
+                                                                    }
+                                                                    onRotationSourcesChange(
+                                                                        rotationSources.filter(
+                                                                            (_, i) => i !== idx,
+                                                                        ),
+                                                                    );
+                                                                }}
+                                                            />
+                                                        </Space>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    </>
+                )}
+
+                <div
+                    style={{
+                        display: previewSource ? "flex" : "none",
+                        alignItems: "center",
+                        gap: 8,
+                        marginTop: 12,
+                        padding: "6px 10px",
+                        borderRadius: 6,
+                        border: `1px solid ${token.colorBorderSecondary}`,
+                        background: token.colorFillQuaternary,
+                    }}
+                >
+                    <Button
+                        type="primary"
+                        size="small"
+                        icon={isPreviewPlaying ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
+                        onClick={() => previewSource && togglePreview(previewSource)}
+                    />
+                    <Text
+                        code
+                        ellipsis={{ tooltip: previewSource || "" }}
+                        style={{ fontSize: 12, maxWidth: 200 }}
+                    >
+                        {previewSource}
+                    </Text>
+                    <audio
+                        ref={audioRef}
+                        controls
+                        style={{ flex: 1, height: 30, minWidth: 160 }}
+                        onPlay={() => setIsPreviewPlaying(true)}
+                        onPause={() => setIsPreviewPlaying(false)}
+                        onEnded={() => setIsPreviewPlaying(false)}
+                    />
+                    <Button
+                        type="text"
+                        size="small"
+                        icon={<CloseOutlined />}
+                        onClick={stopPreview}
+                    />
+                </div>
             </div>
         </Modal>
     );

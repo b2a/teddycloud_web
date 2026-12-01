@@ -888,7 +888,13 @@ export const FileBrowser: React.FC<{
                     dataSource={files}
                     columns={columns}
                     rowKey={(record) => record.name}
-                    pagination={false}
+                    pagination={{
+                        defaultPageSize: 50,
+                        showSizeChanger: true,
+                        pageSizeOptions: ["25", "50", "100", "250", "500"],
+                        hideOnSinglePage: true,
+                        showTotal: (total, range) => `${range[0]}–${range[1]} / ${total}`,
+                    }}
                     tableLayout={special === "custom_img" ? "fixed" : undefined}
                     onRow={(record) => ({
                         onDoubleClick: () => {

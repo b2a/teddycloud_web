@@ -12,6 +12,7 @@ import { defaultAPIConfig } from "../../../../config/defaultApiConfig";
 import { UI_SEARCH_DEBOUNCE_MS } from "../../../../constants/numbers";
 
 const api = new TeddyCloudApi(defaultAPIConfig());
+const memoryFileIndexCache = new Map<string, Record[]>();
 
 type Mode = "fileBrowser" | "select";
 
@@ -157,22 +158,30 @@ export const useFileBrowserCore = ({
         const apiPathParam = mode === "fileBrowser" ? path : encodeURIComponent(path);
         const activeFiletypeFilter = filetypeFilterKey ? filetypeFilterKey.split("|") : [];
         const cacheKey = `fileIndexV2:${special}:${overlay || ""}:${apiPathParam}:${showDirOnly}:${filetypeFilterKey}`;
-        const useSwr = special === "custom_img";
+        const useSwr = special === "custom_img" || special === "library";
 
         let hadCache = false;
         if (useSwr) {
-            try {
-                const cached = sessionStorage.getItem(cacheKey);
-                if (cached) {
-                    const parsed = JSON.parse(cached) as Record[];
-                    if (Array.isArray(parsed)) {
-                        setFiles(parsed);
-                        setLoading(false);
-                        hadCache = true;
+            const memCached = memoryFileIndexCache.get(cacheKey);
+            if (memCached) {
+                setFiles(memCached);
+                setLoading(false);
+                hadCache = true;
+            } else {
+                try {
+                    const cached = sessionStorage.getItem(cacheKey);
+                    if (cached) {
+                        const parsed = JSON.parse(cached) as Record[];
+                        if (Array.isArray(parsed)) {
+                            memoryFileIndexCache.set(cacheKey, parsed);
+                            setFiles(parsed);
+                            setLoading(false);
+                            hadCache = true;
+                        }
                     }
+                } catch {
+                    /* ignore parse errors */
                 }
-            } catch {
-                /* ignore parse errors */
             }
         }
         if (!hadCache) {
@@ -218,6 +227,7 @@ export const useFileBrowserCore = ({
                 setFiles(filteredList);
 
                 if (useSwr) {
+                    memoryFileIndexCache.set(cacheKey, filteredList);
                     try {
                         sessionStorage.setItem(cacheKey, JSON.stringify(filteredList));
                     } catch {
